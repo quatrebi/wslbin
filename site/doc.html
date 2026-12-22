@@ -1,0 +1,59 @@
+<!doctype html>
+<!-- The frame of a documentation page: .github/build-site.ps1 fills in the {{tokens}} from docs/<language>/<topic>.txt and pages.json. -->
+<html lang="{{lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}} | wslbin</title>
+<meta name="description" content="{{description}}">
+<meta name="color-scheme" content="dark light">
+<link rel="canonical" href="{{url}}">
+{{alternates}}
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="wslbin">
+<meta property="og:title" content="{{title}}">
+<meta property="og:description" content="{{description}}">
+<meta property="og:url" content="{{url}}">
+<meta property="og:locale" content="{{locale}}">
+<meta property="og:image" content="https://quatrebi.github.io/wslbin/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23ff7a45'/%3E%3Cpath d='M9 10l6 6-6 6' fill='none' stroke='%232a0d02' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M17 22h6' stroke='%232a0d02' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<script>/* the theme chosen on the landing page */ try { var t = localStorage.getItem('theme'); if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t); } catch (e) {}</script>
+<style>
+  :root { color-scheme: dark; --bg: #0b0d12; --code: #13171f; --border: #232935; --text: #edf0f5; --text-2: #a6afbe; --link: #ff9a6e; }
+  @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) { color-scheme: light; --bg: #f8f9fb; --code: #fff; --border: #e3e7ee; --text: #0f1520; --text-2: #4b5567; --link: #b83c0a; } }
+  :root[data-theme="light"] { color-scheme: light; --bg: #f8f9fb; --code: #fff; --border: #e3e7ee; --text: #0f1520; --text-2: #4b5567; --link: #b83c0a; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.65 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif; }
+  header, main, footer { max-width: 900px; margin: 0 auto; padding: 20px 16px; }
+  header { display: flex; justify-content: space-between; border-bottom: 1px solid var(--border); }
+  header a:first-child { font-weight: 700; text-decoration: none; color: var(--text); }
+  a { color: var(--link); text-underline-offset: 3px; }
+  h1 { margin: 24px 0 16px; font-size: clamp(28px, 5vw, 40px); line-height: 1.15; }
+  h2 { margin: 40px 0 10px; font-size: 23px; line-height: 1.3; }
+  h3 { margin: 26px 0 4px; font-size: 17px; }
+  p, ul { margin: 10px 0; }
+  li { margin: 6px 0; }
+  h3, p, li { overflow-wrap: anywhere; }
+  pre { margin: 12px 0; padding: 14px 16px; overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--code); font: 13.5px/1.6 "Cascadia Code", "Cascadia Mono", ui-monospace, Consolas, monospace; font-variant-ligatures: none; }
+  footer { margin-top: 32px; border-top: 1px solid var(--border); color: var(--text-2); font-size: 14.5px; }
+  footer ul { padding: 0; list-style: none; }
+</style>
+</head>
+<body>
+<header><a href="{{home}}">wslbin</a><a href="{{other_href}}" hreflang="{{other}}" lang="{{other}}">{{other_name}}</a></header>
+<main>
+{{body}}
+</main>
+<footer>
+<p><span data-l="en">This is the text of <code>wslbin --help {{topic}}</code> (<a href="https://github.com/quatrebi/wslbin/blob/main/{{source}}">source</a>). wslbin runs Linux commands from WSL as ordinary Windows programs: <a href="{{home}}">what it does</a>, <a href="{{home}}#install">how to install it</a>.</span><span data-l="ru">Это текст <code>wslbin --help {{topic}}</code> (<a href="https://github.com/quatrebi/wslbin/blob/main/{{source}}">исходный файл</a>). wslbin запускает команды Linux из WSL как обычные программы Windows: <a href="{{home}}">что он делает</a>, <a href="{{home}}#install">как установить</a>.</span></p>
+<nav aria-label="Documentation" data-label-en="Documentation" data-label-ru="Документация">
+<ul>
+{{links}}
+</ul>
+</nav>
+</footer>
+</body>
+</html>

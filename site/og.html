@@ -1,0 +1,50 @@
+<!doctype html>
+<!--
+  The source of og.png, the 1200x630 picture that a link to the site shows. Not published. After a change, in PowerShell from the
+  root of the repository (Edge draws it with the fonts of Windows; look at the picture before you commit it):
+
+  Start-Process -Wait "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe" -ArgumentList '--headless=new', '--disable-gpu',
+    '--hide-scrollbars', '--force-device-scale-factor=1', '--window-size=1200,630', "--user-data-dir=$env:TEMP\wslbin-og",
+    "--screenshot=$PWD\site\og.png", "file:///$($PWD.Path.Replace('\','/'))/site/og.html"
+
+  The colours and the terminal window are those of index.html (dark theme). The text is large because a link preview is often
+  shown at a third of this size. If the commands change, change og:image:alt in index.html too.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>og.png</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; }
+  body { position: relative; isolation: isolate; padding: 60px 64px 0; background: #0b0d12; color: #edf0f5; font-family: "Segoe UI Variable Display", "Segoe UI", sans-serif; }
+  body::before { content: ""; position: absolute; inset: 0; z-index: -1;
+    background: radial-gradient(620px 400px at 84% 4%, rgba(255, 122, 69, .2), transparent 70%), radial-gradient(520px 360px at 8% 22%, rgba(92, 203, 245, .13), transparent 70%); }
+  body::after { content: ""; position: absolute; inset: 0; z-index: -1;
+    background: linear-gradient(rgba(255, 255, 255, .045) 1px, transparent 1px) 0 -1px / 60px 60px, linear-gradient(90deg, rgba(255, 255, 255, .045) 1px, transparent 1px) -1px 0 / 60px 60px;
+    -webkit-mask-image: linear-gradient(#000 30%, transparent 75%); mask-image: linear-gradient(#000 30%, transparent 75%); }
+  .mono, .cmd { font-family: "Cascadia Code", "Cascadia Mono", Consolas, monospace; font-variant-ligatures: none; }
+  .logo { display: flex; align-items: center; gap: 16px; font-size: 42px; font-weight: 700; line-height: 1; letter-spacing: -.02em; }
+  .logo svg { width: 56px; height: 56px; }
+  h1 { margin: 26px 0 34px; font-size: 76px; font-weight: 700; line-height: 1.04; letter-spacing: -.036em; white-space: nowrap; }
+  .term { overflow: hidden; border: 1px solid #313949; border-radius: 18px; background: #0e1117; }
+  .row { display: flex; align-items: center; height: 116px; padding: 0 32px; }
+  .row + .row { border-top: 1px solid #313949; background: #151a23; }
+  .side { display: flex; align-items: center; gap: 14px; width: 250px; color: #a6afbe; font-size: 28px; font-weight: 600; }
+  .ico { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 10px; background: #5ccbf5; color: #0e1117; font-size: 21px; font-weight: 700; line-height: 1; }
+  .ico.lx { background: #313949; color: #dfe5ee; font-size: 25px; }
+  .cmd { color: #dfe5ee; font-size: 38px; line-height: 1; white-space: pre; }
+  .cmd b { font-weight: 700; }
+  .p { padding: 5px 7px; margin: 0 -7px; border-radius: 8px; background: rgba(255, 209, 102, .14); color: #ffd166; }
+  .g { color: #6be3a0; }
+</style>
+</head>
+<body>
+<div class="logo mono"><svg viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="#ff7a45"/><path d="M9 10l6 6-6 6M17 22h6" fill="none" stroke="#2a0d02" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>wslbin</div>
+<h1>Run Linux commands from WSL<br>as plain Windows programs</h1>
+<div class="term">
+  <div class="row"><span class="side"><span class="ico mono">&gt;_</span>PowerShell</span><span class="cmd"><b>rsync</b> -av *.log <span class="p">C:\backup\</span></span></div>
+  <div class="row"><span class="side"><span class="ico lx mono">$</span>bash in WSL</span><span class="cmd"><b>rsync</b> -av <span class="g">*.log</span> <span class="p">/mnt/c/backup/</span></span></div>
+</div>
+</body>
+</html>

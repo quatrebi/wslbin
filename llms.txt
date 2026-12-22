@@ -4,12 +4,12 @@
 
 The text below is what an AI agent needs to call Linux utilities on a machine that has wslbin. It is the same text that `wslbin --ai-context` prints. An agent that changes wslbin itself should read CONTRIBUTING.md first.
 
-# Linux utilities on Windows: wslbin
+### Linux utilities on Windows: wslbin
 
 Linux utilities from WSL run on this machine as ordinary Windows programs, through wslbin. Call
 them by name from PowerShell or cmd, as if they were native: no `wsl` prefix, no `bash -c`.
 
-## Find out what is available
+#### Find out what is available
 
 - `wslbin --list` shows the wrapped utilities and what is wrong with each.
 - A utility that has no wrapper still works: `wslbin <utility> <arguments>` (for example `wslbin htop`).
@@ -17,7 +17,7 @@ them by name from PowerShell or cmd, as if they were native: no `wsl` prefix, no
   in WSL it offers to install the apt package.
 - `wslbin --doctor` checks the setup and says what to fix.
 
-## Arguments
+#### Arguments
 
 - **Windows paths** (`C:\proj\a.txt`, `C:/proj/a.txt`, `--out=C:\x`, `-IC:\inc`) become Linux paths
   (`/mnt/c/proj/a.txt`) by themselves. A relative path with backslashes (`.\file` from PowerShell's
@@ -43,7 +43,7 @@ them by name from PowerShell or cmd, as if they were native: no `wsl` prefix, no
 The options (`--wslbin-raw`, `--wslbin-sh`, `--wslbin-explain`) are recognised only at the start of
 the arguments, and can be combined.
 
-## Results
+#### Results
 
 - The exit code is the utility's. `125` means wslbin or WSL itself failed (WSL not installed
   included), `127` that the command is not found in WSL.
@@ -52,7 +52,7 @@ the arguments, and can be combined.
   output with letters outside ASCII (Linux utilities write UTF-8), set
   `[Console]::OutputEncoding = [Text.Encoding]::UTF8` first.
 
-## Mistakes to avoid
+#### Mistakes to avoid
 
 - Do not prefix with `wsl` or `bash -c`: that loses path translation and adds quoting problems.
 - Do not rely on `\` in the name of a file that does not exist yet, nor on `{a,b}` brace expansion
@@ -65,3 +65,11 @@ the arguments, and can be combined.
   (next to `wslbin.exe`); `wslbin --doctor` says when that is the problem, and when only a login
   shell finds a utility, `wslbin --link`, `--list` and `--doctor` print the exact `path = ...` line.
 - More: `wslbin --help` and `wslbin --help <modes|paths|globs|env|completion|config|troubleshooting>`.
+
+## Documentation
+
+- [Troubleshooting](https://quatrebi.github.io/wslbin/docs/troubleshooting.html): exit codes, common causes, what to check first
+- [Paths](https://quatrebi.github.io/wslbin/docs/paths.html): which Windows paths become Linux paths, and which stay as typed
+- [Modes](https://quatrebi.github.io/wslbin/docs/modes.html): quotes, Linux variables, pipes, `--wslbin-raw`, `--wslbin-sh`
+- [Installation](https://github.com/quatrebi/wslbin/blob/main/INSTALL.md): parameters, all users, offline, update, removal
+- [README](https://github.com/quatrebi/wslbin/blob/main/README.md): overview and limitations

@@ -162,3 +162,22 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
           overwrite: true
+
+  # The site is built on Linux when it is deployed (pages.yml), and the release deploys it after it has made the tag: a script
+  # that works on Windows only must fail here. Nothing is deployed by this job.
+  site:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Build the site
+        shell: pwsh
+        run: |
+          ./.github/build-site.ps1 -Output _site
+          (Get-ChildItem _site -Recurse -File).FullName
