@@ -31,6 +31,8 @@ for example `-Version 1.2.3`. `WSLBIN_VERSION` and `WSLBIN_SCOPE` in the environ
 The loader:
 
 - runs the installer in a PowerShell of its own, so the execution policy of yours does not matter;
+- checks and unpacks the download in a temporary folder; in a PowerShell with administrator rights, in one
+  under Program Files that only administrators can write to;
 - leaves nothing of the script in your session; the exit code is in `$LASTEXITCODE`;
 - is short, so you can read it before you run it: [`site/install.ps1`](site/install.ps1).
 
@@ -59,7 +61,7 @@ Exit codes of `setup\install.ps1` and `setup\uninstall.ps1`:
 | --- | --- |
 | 0 | done |
 | 1 | install: done, but something that did not stop it went wrong (a profile that is not UTF-8 text and was left alone, a wrapper that could not be made); uninstall: something could not be removed (a program that runs holds its file) |
-| 2 | failed |
+| 2 | failed, or refused (see below) |
 
 ## Scope and administrator rights
 
@@ -71,6 +73,11 @@ Exit codes of `setup\install.ps1` and `setup\uninstall.ps1`:
 
 - Without `-Scope` the install is for you, unless wslbin is installed for all users already: then that
   installation is updated.
+- An installation for you is refused in a PowerShell with administrator rights (exit code 2, nothing is
+  changed): any program of yours can change that folder. Use a normal PowerShell, or `-Scope AllUsers`. With
+  UAC turned off this does not apply.
+- A folder with a junction or a symbolic link where files of wslbin would be written or deleted is refused;
+  for all users, also one with a link on the way to it or anywhere inside it.
 - With `-InstallDir` for all users, the folder must be one that only administrators can change. A new one is
   made so; an existing one that others can change is refused.
 - A folder that holds files with the names of wslbin's (`LICENSE`, `manifest.json`, `setup\`) and is not an

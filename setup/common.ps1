@@ -85,6 +85,10 @@ function Test-UacEnabled {
     catch { return $true }
 }
 
+# Whether this PowerShell has administrator rights that the other programs of the user do not have. What
+# those programs can change must not be run, written or deleted then. With UAC off there is no such boundary.
+function Test-ElevatedWithUac { (Test-Administrator) -and (Test-UacEnabled) }
+
 function Test-IsReparsePoint([string]$Path) {
     try { $attributes = [IO.File]::GetAttributes($Path) }
     catch { return $false }
@@ -109,6 +113,24 @@ function Get-ReparsePointIn([string]$Dir) {
         }
     }
     $null
+}
+
+# Refuses to go on when a folder or a file below $Dir that wslbin would write or delete ($Relatives) is a
+# junction or a symbolic link: what the link names would be written or deleted. $Dir itself and what is
+# above it are not looked at.
+function Assert-NoLinkBelow([string]$Dir, [string[]]$Relatives) {
+    foreach ($relative in $Relatives) {
+        $path = $Dir
+        foreach ($part in $relative -split '[\\/]') {
+            if (-not $part) { continue }
+            $path = Join-Path $path $part
+            if (Test-IsReparsePoint $path) { throw (Get-LinkRefusal $path) }
+        }
+    }
+}
+
+function Get-LinkRefusal([string]$Link) {
+    "$Link is a link: nothing is written or deleted through it. Remove the link and run this again. Nothing was installed."
 }
 
 function Get-DefaultInstallDir([string]$ForScope) {
@@ -349,8 +371,8 @@ function Get-ProfileExecutionPolicy([string]$Shell) {
 # Restricted it runs no script at all, under AllSigned no unsigned one. Not a problem of the install.
 function Write-ProfilePolicyWarnings {
     $shells = @(@{ Name = 'Windows PowerShell'; Exe = (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') })
-    $pwsh = Get-Command pwsh.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($pwsh) { $shells += @{ Name = 'PowerShell 7'; Exe = $pwsh.Source } }
+    $pwsh = Find-PathProgram 'pwsh.exe'
+    if ($pwsh) { $shells += @{ Name = 'PowerShell 7'; Exe = $pwsh } }
     foreach ($shell in $shells) {
         if (-not (Test-Path -LiteralPath $shell.Exe)) { continue }
         $policy = Get-ProfileExecutionPolicy $shell.Exe
@@ -510,11 +532,11 @@ function Get-FileToCheck([string]$Source, [string]$Path) {
 function Get-ClinkScriptFolders {
     if ($ClinkDir) { return @($ClinkDir) }
     $folders = @(Join-Path $env:LOCALAPPDATA 'clink')
-    $clink = Get-Command clink -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    $clink = Find-PathProgram 'clink'
     if ($clink) {
         # given up on after 10 seconds, as in "wslbin --init clink": an uninstall must not hang on it
         # (all three streams its own, so that nothing it leaves running holds those of this script)
-        $psi = New-Object System.Diagnostics.ProcessStartInfo $env:ComSpec, ('/d /c ""' + $clink.Source + '" info"')
+        $psi = New-Object System.Diagnostics.ProcessStartInfo $env:ComSpec, ('/d /c ""' + $clink + '" info"')
         $psi.UseShellExecute = $false
         $psi.CreateNoWindow = $true
         $psi.RedirectStandardInput = $true
@@ -659,6 +681,9 @@ function New-MachineFolder([string]$Dir) {
 # the copy with those rights replaces and deletes files in its folder: so the folder must be one that only
 # administrators can change. A new one is made so; one that is there already is refused when it is not.
 function Initialize-MachineFolder([string]$Dir) {
+    # a link on the way or inside: before anything is made, and again when the rights are known to be right
+    $link = Get-ReparsePointIn $Dir
+    if ($link) { throw (Get-LinkRefusal $link) }
     if (-not (Test-Path -LiteralPath $Dir)) { New-MachineFolder $Dir }
     $writers = @(Get-MachineFolderWriters $Dir)
     if ($writers.Count -gt 0) {
@@ -666,6 +691,17 @@ function Initialize-MachineFolder([string]$Dir) {
         if ($writers.Count -gt 3) { $shown += '; ...' }
         throw "$Dir can be changed by others than administrators ($shown). An installation for all users is run by every account and with administrator rights, so it must be in a folder that only administrators can change, such as $(Get-DefaultInstallDir 'AllUsers'). Nothing was installed."
     }
+    $link = Get-ReparsePointIn $Dir
+    if ($link) { throw (Get-LinkRefusal $link) }
+}
+
+# A program found through PATH, or $null. With administrator rights (and UAC on) only one whose folder
+# nobody but administrators can change: PATH holds folders of the user too.
+function Find-PathProgram([string]$Name) {
+    $found = Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $found) { return $null }
+    if ((Test-ElevatedWithUac) -and @(Get-MachineFolderWriters (Split-Path -Parent $found.Source)).Count -gt 0) { return $null }
+    $found.Source
 }
 
 # ---- wrappers -----------------------------------------------------------------------------------

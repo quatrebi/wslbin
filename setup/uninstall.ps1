@@ -107,7 +107,7 @@ function Remove-Wrappers([string]$Dir, [string[]]$Names) {
 # there is no boundary, and it is removed as before. (2) A folder with a junction or a symbolic link on
 # its path or inside it: a link could send the deletion elsewhere, or the run to another program.
 function Get-RefusalReason([string]$Dir, [string]$ForScope) {
-    if ($ForScope -eq 'CurrentUser' -and (Test-Administrator) -and (Test-UacEnabled)) {
+    if ($ForScope -eq 'CurrentUser' -and (Test-ElevatedWithUac)) {
         return "The installation in $Dir is one for the user, whose folder the user can change, and this PowerShell has administrator rights: nothing of that folder is run or deleted with them, and its PATH entry and hooks stay. Remove it from a PowerShell without administrator rights: run `"$(Join-Path $Dir 'setup\uninstall.ps1')`" there as the user."
     }
     $link = Get-ReparsePointIn $Dir

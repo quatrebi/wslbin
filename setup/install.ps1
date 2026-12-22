@@ -31,8 +31,14 @@
     installation of wslbin is refused: they belong to something else. When
     wslbin is installed in the other scope as well, this says so: of the two, the one for all users runs.
 
+    Two things are refused. An installation for the current user in a PowerShell with administrator rights
+    (with UAC on): any program of the user can change its folder. And a folder with a junction or a
+    symbolic link where files of wslbin would be written or deleted; for all users, also one with a link
+    on the way to it or anywhere inside.
+
     The exit code is 0, or 1 when something went wrong that did not stop the install (a profile that is
-    not UTF-8 text and was left alone, a wrapper that could not be made), or 2 when the install failed.
+    not UTF-8 text and was left alone, a wrapper that could not be made), or 2 when the install failed
+    or was refused.
 
 .EXAMPLE
     .\setup\install.ps1 -Link make,rsync,dig -Completion pwsh,clink
@@ -162,6 +168,11 @@ function Install-Program($Manifest) {
     $wrappers = @(Get-WrapperNames $script:Dir)
     $previous = Read-InstalledManifest $script:Dir
 
+    # everything that is written or deleted below, so that nothing goes through a link in the folder
+    $touched = @($files) + @($files | ForEach-Object { "$_.new" }) + @($wrappers | ForEach-Object { "$_.exe.new" })
+    if ($previous) { $touched += $previous.Files }
+    Assert-NoLinkBelow $script:Dir $touched
+
     $placement = Install-Files $script:Package $files $wrappers $script:Dir
     $pathAddedNow = $false
     try {
@@ -227,7 +238,11 @@ function Install-UserParts {
         Write-ProfilePolicyWarnings
     }
     if ($Completion -contains 'clink') {
-        if ($ClinkDir) { Invoke-WslbinStep $exe @('--init', 'clink', '--dir', $ClinkDir) } else { Invoke-WslbinStep $exe @('--init', 'clink') }
+        $folder = $ClinkDir
+        # "wslbin --init clink" looks for clink in PATH and runs it: with administrator rights it is told
+        # the folder instead (the one that a trusted clink names, else the default)
+        if (-not $folder -and (Test-ElevatedWithUac)) { $folder = @(Get-ClinkScriptFolders)[-1] }
+        if ($folder) { Invoke-WslbinStep $exe @('--init', 'clink', '--dir', $folder) } else { Invoke-WslbinStep $exe @('--init', 'clink') }
     }
 }
 
@@ -243,6 +258,11 @@ function Complete-Install {
 
 # The whole install; returns the exit code: 0 done, 1 done with problems, 2 failed.
 function Install-Wslbin {
+    if ($Scope -eq 'CurrentUser' -and (Test-ElevatedWithUac)) {
+        Write-Problem 'This PowerShell has administrator rights, and an installation for the current user is in a folder that any program of the user can change: nothing was installed. Run this in a PowerShell without administrator rights, or install for all users (-Scope AllUsers).'
+        return 2
+    }
+
     # The copy with administrator rights does the machine's part only. It ends with 0 (done) or 2
     # (failed): the copy that started it goes on only after 0.
     if ($Elevated) {

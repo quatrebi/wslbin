@@ -15,10 +15,23 @@ if [ -r /usr/share/bash-completion/bash_completion ]; then
     . /usr/share/bash-completion/bash_completion >/dev/null 2>&1
 fi
 
-# Readline splits a word at these characters (COMP_WORDBREAKS without blanks and quotes), and
-# completion functions expect each separator to be a word of its own: "--file=x" is "--file",
-# "=", "x". The words arrive from the shell already split at blanks.
-breaks='@><=;|&(:'
+# The words arrive from the shell already split at blanks and without their quoting: they are literal
+# text. In a terminal a completion function gets the text as it was typed, with its quoting, and many
+# evaluate it (the ones of docker, kubectl and gh do). So the text is quoted again, and nothing in it
+# may run:
+#  1. a word is split at @ = : only; > < ; | & ( are always quoted here, so readline would not split;
+#  2. the characters that the shell acts on get a backslash, in the current word also the blank. In an
+#     earlier word the blank stays as it is only when the word is a file or folder that exists:
+#     git -C "sub dir" and make -C "sub dir" use the word as it stands. Any other word gets the
+#     backslash, or a function that does eval x=$word would run what follows the blank;
+#  3. in the earlier words $ ` " ' and a newline become _: a backslash does not hold when a word is put
+#     in quotes or evaluated a second time, and an earlier word is only context;
+#  4. a current word that holds one of those five is not given to the completion function at all: only
+#     file names are offered for it.
+#
+# Readline splits a word at these characters, and completion functions expect each separator to be a
+# word of its own: "--file=x" is "--file", "=", "x".
+breaks='@=:'
 
 split_word() {
     pieces=()
@@ -37,31 +50,57 @@ split_word() {
     if [[ -n $sep ]]; then pieces+=("$sep"); fi
 }
 
+# Sets REPLY to $1 with a backslash in front of each of the characters of $2.
+special=$'\t\\;&|<>()*?[]{}#'
+quote_piece() {
+    local s=$1 out='' c i
+    for ((i = 0; i < ${#s}; i++)); do
+        c=${s:i:1}
+        [[ $2 == *"$c"* ]] && out+=\\
+        out+=$c
+    done
+    REPLY=$out
+}
+# (a bracket expression of a pattern: used without quotes)
+unsafe=$'[$`"\'\n]'
+
 COMP_WORDS=()
 new_cword=0
 cur=''
+raw_cur=''
+raw_word=''
 prefix=''
+line=''
 for i in "${!words[@]}"; do
     w=${words[i]}
+    (( i == cword )) || w=${w//$unsafe/_}
     split_word "$w"
     if (( i == cword )); then
         # the word being completed ends with the piece after the last separator (possibly empty)
         if [[ -z $w || $breaks == *"${w: -1}"* ]]; then pieces+=(''); fi
-        COMP_WORDS+=("${pieces[@]}")
+        raw_cur=${pieces[${#pieces[@]} - 1]}
+        prefix=${w%"$raw_cur"}
+        raw_word=$w
+    elif (( ! ${#pieces[@]} )); then
+        pieces=('')
+    fi
+    line+=' '
+    for piece in "${pieces[@]}"; do
+        typed=${piece/#'~/'/"$HOME/"}
+        if (( i != cword )) && [[ -e $typed ]]; then quote_piece "$piece" "$special"; else quote_piece "$piece" "$special "; fi
+        COMP_WORDS+=("$REPLY")
+        line+=$REPLY
+    done
+    if (( i == cword )); then
         new_cword=$(( ${#COMP_WORDS[@]} - 1 ))
-        cur=${pieces[${#pieces[@]} - 1]}
-        prefix=${w%"$cur"}
-    elif (( ${#pieces[@]} )); then
-        COMP_WORDS+=("${pieces[@]}")
-    else
-        COMP_WORDS+=('')
+        cur=$REPLY
     fi
 done
 prev=''
 if (( new_cword > 0 )); then prev=${COMP_WORDS[new_cword - 1]}; fi
 
 COMP_CWORD=$new_cword
-COMP_LINE="${words[*]:0:cword + 1}"
+COMP_LINE=${line:1}
 COMP_POINT=${#COMP_LINE}
 COMP_TYPE=9
 COMP_KEY=9
@@ -83,12 +122,20 @@ unquote() {
 }
 
 # In a real completion readline removes the quoting from the word before compgen looks for
-# files. In a plain "bash -c" nothing does, and bash-completion's _filedir, which quotes the
-# word first ("./sub\ dir/"), then finds nothing for a name with a space.
+# files. In a plain "bash -c" nothing does, and a name with a space is then not found. The word that
+# a function hands over is quoted once (the current word, as made above) or twice (bash-completion's
+# _filedir quotes it again: "./sub\\\ dir/"): 0, 1 or 2 levels are removed, as many as it takes to
+# get back to text that was typed. A word that was not typed loses one level.
 compgen() {
     local n=$# args=("$@")
     if (( n >= 2 )) && [[ ${args[n - 2]} == -- ]]; then
-        unquote "${args[n - 1]}"
+        local typed=${raw_word/#'~'/$HOME} level REPLY
+        REPLY=${args[n - 1]}
+        for level in 1 2; do
+            [[ $raw_word == *"$REPLY" || $typed == *"$REPLY" ]] && break
+            unquote "$REPLY"
+        done
+        if [[ $raw_word != *"$REPLY" && $typed != *"$REPLY" ]]; then unquote "${args[n - 1]}"; fi
         args[n - 1]=$REPLY
     fi
     builtin compgen "${args[@]}"
@@ -123,9 +170,25 @@ if [[ $spec == *' -o '* ]]; then
     [[ $spec == *'-o default'* || $spec == *'-o bashdefault'* ]] && opt_fallback=1
 fi
 
-if [[ $spec =~ ' -F '([^ ]+) ]]; then
+if [[ $raw_word == *$unsafe* ]]; then
+    # rule 4 above (the whole word: the piece before an = or : reaches a function as well). The names
+    # are found by a pattern in which what was typed is literal text, not by "compgen -f": bash 5.3
+    # runs the command in $((a[$(command)]))/f while it looks for the files. For the same reason
+    # "-o default" must not fall back to compgen here.
+    opt_filenames=1
+    opt_fallback=0
+    start=$raw_cur
+    if [[ $start == '~/'* ]]; then start=$HOME${start:1}; fi
+    shopt -s nullglob dotglob
+    for f in "$start"*; do
+        if [[ $raw_cur == '~/'* ]]; then f='~'${f#"$HOME"}; fi
+        COMPREPLY+=("$f")
+    done
+    shopt -u nullglob dotglob
+elif [[ $spec =~ ' -F '([^ ]+) ]]; then
     fn=${BASH_REMATCH[1]}
-    { "$fn" "$cmd" "$cur" "$prev"; } >/dev/null 2>&1
+    # $1 is quoted as the words are: _parse_help "$1" evaluates it
+    { "$fn" "${COMP_WORDS[0]}" "$cur" "$prev"; } >/dev/null 2>&1
 elif [[ -n $spec ]]; then
     # complete -W "..." / -f / -d / -A action ... cmd: the same options go to compgen
     opts=${spec#complete }
