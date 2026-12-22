@@ -25,14 +25,20 @@
     Where it goes: -Scope CurrentUser is %LOCALAPPDATA%\Programs\wslbin and the PATH and Apps entry of
     the user, with no administrator rights. -Scope AllUsers is C:\Program Files\wslbin and the PATH and
     Apps entry of the machine; it asks for administrator rights (UAC). Without -Scope it is CurrentUser,
-    unless wslbin is installed for all users: then that installation is updated. -InstallDir names
+    unless wslbin is installed for all users: then that installation is updated, in the folder it is in. -InstallDir names
     another folder; for all users, one that only administrators can change (a new one is made so). A
     folder that holds files with the names of wslbin's (LICENSE, manifest.json, setup\) and is not an
     installation of wslbin is refused: they belong to something else. When
     wslbin is installed in the other scope as well, this says so: of the two, the one for all users runs.
 
+    Two things are refused. An installation for the current user in a PowerShell with administrator rights
+    (with UAC on): any program of the user can change its folder. And a folder with a junction or a
+    symbolic link where files of wslbin would be written or deleted; for all users, also one with a link
+    on the way to it or anywhere inside.
+
     The exit code is 0, or 1 when something went wrong that did not stop the install (a profile that is
-    not UTF-8 text and was left alone, a wrapper that could not be made), or 2 when the install failed.
+    not UTF-8 text and was left alone, a wrapper that could not be made), or 2 when the install failed
+    or was refused.
 
 .EXAMPLE
     .\setup\install.ps1 -Link make,rsync,dig -Completion pwsh,clink
@@ -77,12 +83,20 @@ $ErrorActionPreference = 'Stop'
 # those rights: with another account's password at the UAC prompt, the copy with rights runs as that
 # account and would change its profiles and its WSL instead.
 
+# The installation for all users that its entry in Apps names, when that folder holds wslbin.exe; else $null.
+# (An entry whose folder holds no wslbin any more names nothing.)
+function Get-MachineInstallation {
+    $entry = Get-UninstallEntry (Get-UninstallHive 'AllUsers')
+    if (-not $entry -or -not $entry.Location -or -not (Test-Path -LiteralPath (Join-Path $entry.Location 'wslbin.exe'))) { return $null }
+    $entry
+}
+
 # The scope without -Scope: the one for all users when wslbin is installed there (in -InstallDir, if
 # that is given), so that an update does not make a second copy for the user that the one for all users
 # hides (it comes first in PATH); else the one of the user.
 function Get-DefaultScope([string]$Dir) {
-    $machine = Get-UninstallEntry (Get-UninstallHive 'AllUsers')
-    if (-not $machine -or -not $machine.Location -or -not (Test-Path -LiteralPath (Join-Path $machine.Location 'wslbin.exe'))) { return 'CurrentUser' }
+    $machine = Get-MachineInstallation
+    if (-not $machine) { return 'CurrentUser' }
     if ($Dir -and (ConvertTo-ComparablePath $Dir) -ne (ConvertTo-ComparablePath $machine.Location)) { return 'CurrentUser' }
     Write-Step "wslbin $($machine.Version) is installed for all users in $($machine.Location): that one is updated (-Scope CurrentUser installs a copy for this user instead)"
     'AllUsers'
@@ -96,10 +110,16 @@ function Test-InstallationIntact([string]$Dir, [string]$Version) {
     $manifest -and $manifest.Version -ceq $Version
 }
 
-# The scope and the folder: -InstallDir, or the usual one of the scope.
+# The scope and the folder: -InstallDir; for all users, the folder of the installation that is there (one
+# scope holds one installation, and it may be in any folder, not only Program Files); else the usual one
+# of the scope.
 function Set-InstallTarget([string]$ForScope) {
     $script:EffectiveScope = $ForScope
     $script:Dir = $InstallDir
+    if (-not $script:Dir -and $ForScope -eq 'AllUsers') {
+        $found = Get-MachineInstallation
+        if ($found) { $script:Dir = $found.Location }
+    }
     if (-not $script:Dir) { $script:Dir = Get-DefaultInstallDir $ForScope }
 }
 
@@ -147,6 +167,11 @@ function Install-Program($Manifest) {
     Assert-FolderIsOurs $script:Dir $files
     $wrappers = @(Get-WrapperNames $script:Dir)
     $previous = Read-InstalledManifest $script:Dir
+
+    # everything that is written or deleted below, so that nothing goes through a link in the folder
+    $touched = @($files) + @($files | ForEach-Object { "$_.new" }) + @($wrappers | ForEach-Object { "$_.exe.new" })
+    if ($previous) { $touched += $previous.Files }
+    Assert-NoLinkBelow $script:Dir $touched
 
     $placement = Install-Files $script:Package $files $wrappers $script:Dir
     $pathAddedNow = $false
@@ -213,7 +238,11 @@ function Install-UserParts {
         Write-ProfilePolicyWarnings
     }
     if ($Completion -contains 'clink') {
-        if ($ClinkDir) { Invoke-WslbinStep $exe @('--init', 'clink', '--dir', $ClinkDir) } else { Invoke-WslbinStep $exe @('--init', 'clink') }
+        $folder = $ClinkDir
+        # "wslbin --init clink" looks for clink in PATH and runs it: with administrator rights it is told
+        # the folder instead (the one that a trusted clink names, else the default)
+        if (-not $folder -and (Test-ElevatedWithUac)) { $folder = @(Get-ClinkScriptFolders)[-1] }
+        if ($folder) { Invoke-WslbinStep $exe @('--init', 'clink', '--dir', $folder) } else { Invoke-WslbinStep $exe @('--init', 'clink') }
     }
 }
 
@@ -229,6 +258,11 @@ function Complete-Install {
 
 # The whole install; returns the exit code: 0 done, 1 done with problems, 2 failed.
 function Install-Wslbin {
+    if ($Scope -eq 'CurrentUser' -and (Test-ElevatedWithUac)) {
+        Write-Problem 'This PowerShell has administrator rights, and an installation for the current user is in a folder that any program of the user can change: nothing was installed. Run this in a PowerShell without administrator rights, or install for all users (-Scope AllUsers).'
+        return 2
+    }
+
     # The copy with administrator rights does the machine's part only. It ends with 0 (done) or 2
     # (failed): the copy that started it goes on only after 0.
     if ($Elevated) {

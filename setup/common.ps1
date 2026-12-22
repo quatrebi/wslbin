@@ -73,6 +73,66 @@ function Test-Administrator {
     (New-Object Security.Principal.WindowsPrincipal $identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+# Whether User Account Control is on (EnableLUA; a missing value counts as on). With it off, an account in
+# the Administrators group has the rights all the time and there is no boundary to protect.
+function Test-UacEnabled {
+    try {
+        $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System')
+        if (-not $key) { return $true }
+        try { return ([int]$key.GetValue('EnableLUA', 1)) -ne 0 }
+        finally { $key.Close() }
+    }
+    catch { return $true }
+}
+
+# Whether this PowerShell has administrator rights that the other programs of the user do not have. What
+# those programs can change must not be run, written or deleted then. With UAC off there is no such boundary.
+function Test-ElevatedWithUac { (Test-Administrator) -and (Test-UacEnabled) }
+
+function Test-IsReparsePoint([string]$Path) {
+    try { $attributes = [IO.File]::GetAttributes($Path) }
+    catch { return $false }
+    ($attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0
+}
+
+# The first junction or symbolic link on the path of $Dir (each component) or inside it, or $null. A link
+# is never followed: neither the walk nor anything that uses this answer may go through one.
+function Get-ReparsePointIn([string]$Dir) {
+    $path = [IO.Path]::GetFullPath($Dir)
+    while ($path) {
+        if (Test-IsReparsePoint $path) { return $path }
+        $path = [IO.Path]::GetDirectoryName($path)
+    }
+    $pending = New-Object System.Collections.Generic.Stack[string]
+    if ([IO.Directory]::Exists($Dir)) { $pending.Push([IO.Path]::GetFullPath($Dir)) }
+    while ($pending.Count -gt 0) {
+        $current = $pending.Pop()
+        foreach ($item in [IO.Directory]::EnumerateFileSystemEntries($current)) {
+            if (Test-IsReparsePoint $item) { return $item }
+            if ([IO.Directory]::Exists($item)) { $pending.Push($item) }
+        }
+    }
+    $null
+}
+
+# Refuses to go on when a folder or a file below $Dir that wslbin would write or delete ($Relatives) is a
+# junction or a symbolic link: what the link names would be written or deleted. $Dir itself and what is
+# above it are not looked at.
+function Assert-NoLinkBelow([string]$Dir, [string[]]$Relatives) {
+    foreach ($relative in $Relatives) {
+        $path = $Dir
+        foreach ($part in $relative -split '[\\/]') {
+            if (-not $part) { continue }
+            $path = Join-Path $path $part
+            if (Test-IsReparsePoint $path) { throw (Get-LinkRefusal $path) }
+        }
+    }
+}
+
+function Get-LinkRefusal([string]$Link) {
+    "$Link is a link: nothing is written or deleted through it. Remove the link and run this again. Nothing was installed."
+}
+
 function Get-DefaultInstallDir([string]$ForScope) {
     if ($ForScope -eq 'AllUsers') { return Join-Path $env:ProgramFiles 'wslbin' }
     Join-Path $env:LOCALAPPDATA 'Programs\wslbin'
@@ -303,7 +363,7 @@ function Get-ProfileExecutionPolicy([string]$Shell) {
         return $null
     }
     $policy = $read.Result.Trim()
-    if ($policy -notmatch '^[A-Za-z]+$') { return $null }
+    if (-not [regex]::IsMatch($policy, '^[A-Za-z]+\z')) { return $null }
     $policy
 }
 
@@ -311,8 +371,8 @@ function Get-ProfileExecutionPolicy([string]$Shell) {
 # Restricted it runs no script at all, under AllSigned no unsigned one. Not a problem of the install.
 function Write-ProfilePolicyWarnings {
     $shells = @(@{ Name = 'Windows PowerShell'; Exe = (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') })
-    $pwsh = Get-Command pwsh.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($pwsh) { $shells += @{ Name = 'PowerShell 7'; Exe = $pwsh.Source } }
+    $pwsh = Find-PathProgram 'pwsh.exe'
+    if ($pwsh) { $shells += @{ Name = 'PowerShell 7'; Exe = $pwsh } }
     foreach ($shell in $shells) {
         if (-not (Test-Path -LiteralPath $shell.Exe)) { continue }
         $policy = Get-ProfileExecutionPolicy $shell.Exe
@@ -472,11 +532,11 @@ function Get-FileToCheck([string]$Source, [string]$Path) {
 function Get-ClinkScriptFolders {
     if ($ClinkDir) { return @($ClinkDir) }
     $folders = @(Join-Path $env:LOCALAPPDATA 'clink')
-    $clink = Get-Command clink -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    $clink = Find-PathProgram 'clink'
     if ($clink) {
         # given up on after 10 seconds, as in "wslbin --init clink": an uninstall must not hang on it
         # (all three streams its own, so that nothing it leaves running holds those of this script)
-        $psi = New-Object System.Diagnostics.ProcessStartInfo $env:ComSpec, ('/d /c ""' + $clink.Source + '" info"')
+        $psi = New-Object System.Diagnostics.ProcessStartInfo $env:ComSpec, ('/d /c ""' + $clink + '" info"')
         $psi.UseShellExecute = $false
         $psi.CreateNoWindow = $true
         $psi.RedirectStandardInput = $true
@@ -621,6 +681,9 @@ function New-MachineFolder([string]$Dir) {
 # the copy with those rights replaces and deletes files in its folder: so the folder must be one that only
 # administrators can change. A new one is made so; one that is there already is refused when it is not.
 function Initialize-MachineFolder([string]$Dir) {
+    # a link on the way or inside: before anything is made, and again when the rights are known to be right
+    $link = Get-ReparsePointIn $Dir
+    if ($link) { throw (Get-LinkRefusal $link) }
     if (-not (Test-Path -LiteralPath $Dir)) { New-MachineFolder $Dir }
     $writers = @(Get-MachineFolderWriters $Dir)
     if ($writers.Count -gt 0) {
@@ -628,6 +691,17 @@ function Initialize-MachineFolder([string]$Dir) {
         if ($writers.Count -gt 3) { $shown += '; ...' }
         throw "$Dir can be changed by others than administrators ($shown). An installation for all users is run by every account and with administrator rights, so it must be in a folder that only administrators can change, such as $(Get-DefaultInstallDir 'AllUsers'). Nothing was installed."
     }
+    $link = Get-ReparsePointIn $Dir
+    if ($link) { throw (Get-LinkRefusal $link) }
+}
+
+# A program found through PATH, or $null. With administrator rights (and UAC on) only one whose folder
+# nobody but administrators can change: PATH holds folders of the user too.
+function Find-PathProgram([string]$Name) {
+    $found = Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $found) { return $null }
+    if ((Test-ElevatedWithUac) -and @(Get-MachineFolderWriters (Split-Path -Parent $found.Source)).Count -gt 0) { return $null }
+    $found.Source
 }
 
 # ---- wrappers -----------------------------------------------------------------------------------
@@ -722,7 +796,7 @@ function Read-Manifest([string]$PackageDir) {
         if (-not (Test-PackagePath $relative)) { throw "manifest.json names a path that is not inside the package: '$relative'." }
         $file = Join-Path $PackageDir $relative
         if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "manifest.json names $relative, and it is not in the package." }
-        if ([string]$entry.sha256 -notmatch '^[0-9A-Fa-f]{64}\z') { throw "manifest.json has no SHA256 for $relative." }
+        if (-not [regex]::IsMatch([string]$entry.sha256, '^[0-9A-Fa-f]{64}\z')) { throw "manifest.json has no SHA256 for $relative." }
         Test-FileHash $file ([string]$entry.sha256)
         $relative = $relative.Replace('/', '\')
         $files.Add($relative)
