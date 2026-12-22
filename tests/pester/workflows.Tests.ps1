@@ -395,15 +395,13 @@ Describe 'the workflows' {
             $build | Should -Match 'path: _site'
             $build | Should -Not -Match ': write'
         }
-        It 'publishes the files of the site by name: the landing page, the loader, the sitemap, the 404 page and llms.txt, not a draft in site/' {
+        It 'publishes what build-site.ps1 makes, with the version of releases.json, and copies nothing of site/ itself' {
             $build = Get-JobText $script:Pages 'build'
-            $m = [regex]::Match($build, "foreach \(\`$file in ([^)]+)\)")
-            $m.Success | Should -BeTrue
-            $names = @([regex]::Matches($m.Groups[1].Value, "'([^']+)'") | ForEach-Object { $_.Groups[1].Value }) | Sort-Object
-            $names | Should -Be (@('404.html', 'index.html', 'install.ps1', 'sitemap.xml') | Sort-Object)
-            $build | Should -Match 'Copy-Item -LiteralPath llms\.txt -Destination _site'
-            $build | Should -Not -Match 'site/\*|site\\\*'
-            $build | Should -Not -Match 'v2\.html'
+            # releases.json comes first: the pages take the version from it
+            $build | Should -Match '(?s)new-releases-json\.ps1 .*build-site\.ps1 -Output _site -Releases _site/releases\.json'
+            $build | Should -Match 'fetch-depth: 0'
+            $build | Should -Not -Match 'Copy-Item'
+            foreach ($source in 'docs/**', '.github/build-site.ps1') { $script:Pages | Should -Match "(?m)^      - '$([regex]::Escape($source))'$" }
         }
         It 'may write Pages only in the job that deploys' {
             (Get-JobText $script:Pages 'deploy') | Should -Match 'pages: write\n      id-token: write'

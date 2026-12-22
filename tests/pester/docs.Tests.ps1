@@ -91,7 +91,9 @@ Describe 'the texts in docs/' {
 
     It 'keeps llms.txt in step with the text for agents' {
         $llms = ([IO.File]::ReadAllText((Join-Path $script:Repo 'llms.txt'), [Text.UTF8Encoding]::new($false))).Replace("`r`n", "`n")
-        $llms | Should -Match ([regex]::Escape((Read-Doc 'en' 'ai-context.md').TrimEnd("`n")))
+        # the same text, its headings two levels lower: llms.txt has one H1, and its H2 are lists of links (llmstxt.org)
+        $llms.Contains(((Read-Doc 'en' 'ai-context.md').TrimEnd("`n") -replace '(?m)^#', '###')) | Should -BeTrue
+        [regex]::Matches($llms, '(?m)^# ').Count | Should -Be 1
     }
 }
 

@@ -97,7 +97,9 @@ wsl/complete.sh    completion helper that runs in WSL
 shell/             PowerShell and Clink code that "wslbin --init" fills in
 docs/en  docs/ru   help texts (built into the .exe)
 setup/             install.ps1, uninstall.ps1 and what they share: they go into the release zip
-site/              the site (GitHub Pages): the landing page and install.ps1, the loader
+site/              the sources of the site (GitHub Pages) and install.ps1, the loader; .github/build-site.ps1 makes the pages:
+                   index.html is the landing page in both languages, doc.html the frame of the pages made from docs/,
+                   pages.json their titles and descriptions. A look at it: ./.github/build-site.ps1 -Output out/site
 build.ps1          the build (dotnet publish, Native AOT)
 get-version.ps1    the version of a build; its functions are in Wslbin.Version.psm1
 Wslbin.Sources.props  what the program is made of (src, embedded texts), shared with the unit-test library

@@ -126,7 +126,7 @@ work on wslbin itself: start with [CONTRIBUTING.md](CONTRIBUTING.md).
 ## Documentation
 
 - [INSTALL.md](INSTALL.md): the installer in detail (parameters, scope, checks, update, removal, offline).
-- [`docs/en`](docs/en): the help texts of the program (`wslbin --help`).
+- [`docs/en`](docs/en): the help texts of the program (`wslbin --help`). On the website: [troubleshooting](https://quatrebi.github.io/wslbin/docs/troubleshooting.html), [paths](https://quatrebi.github.io/wslbin/docs/paths.html), [modes](https://quatrebi.github.io/wslbin/docs/modes.html).
 - [CONTRIBUTING.md](CONTRIBUTING.md): build from source, tests, versions, layout of the repository.
 
 ## Limitations

@@ -1,0 +1,46 @@
+[
+  {
+    "path": "index.html",
+    "en": {
+      "title": "wslbin: run Linux commands from WSL in PowerShell and cmd",
+      "description": "Run rsync, make, dig and other Linux commands from WSL in PowerShell or cmd, with Windows paths, wildcards, pipes and exit codes working as expected."
+    },
+    "ru": {
+      "title": "wslbin: команды Linux из WSL в PowerShell и cmd",
+      "description": "Запускайте rsync, make, dig и другие команды Linux из WSL прямо в PowerShell или cmd: пути Windows, шаблоны, пайпы и коды возврата работают как надо."
+    }
+  },
+  {
+    "path": "docs/troubleshooting.html",
+    "en": {
+      "title": "WSL commands from PowerShell: troubleshooting",
+      "description": "What to do when a Linux command called from PowerShell or cmd fails: exit codes 125, 126 and 127, command not found, untranslated paths, PowerShell aliases, slow start."
+    },
+    "ru": {
+      "title": "Команды WSL из PowerShell: решение проблем",
+      "description": "Что делать, если команда Linux из PowerShell или cmd не работает: коды выхода 125, 126 и 127, command not found, непереведённые пути, псевдонимы PowerShell, медленный запуск."
+    }
+  },
+  {
+    "path": "docs/paths.html",
+    "en": {
+      "title": "Windows paths to WSL paths: what is translated",
+      "description": "How wslbin turns Windows paths into Linux paths under /mnt/c for WSL commands: drive letters, options with paths, wildcards, relative and network paths, and what stays as typed."
+    },
+    "ru": {
+      "title": "Пути Windows в пути WSL: что переводится",
+      "description": "Как wslbin превращает пути Windows в пути Linux под /mnt/c для команд WSL: буквы дисков, опции с путями, шаблоны, относительные и сетевые пути и что остаётся как набрано."
+    }
+  },
+  {
+    "path": "docs/modes.html",
+    "en": {
+      "title": "Quotes, variables and pipes in WSL commands from PowerShell",
+      "description": "How the arguments of a Linux command typed in PowerShell or cmd reach bash in WSL: literal text by default, Linux variables with --wslbin-sh, exact text with --wslbin-raw, pipes with -c."
+    },
+    "ru": {
+      "title": "Кавычки, переменные и пайпы в командах WSL из PowerShell",
+      "description": "Как аргументы команды Linux из PowerShell или cmd доходят до bash в WSL: по умолчанию как текст, переменные Linux с --wslbin-sh, без изменений с --wslbin-raw, пайпы с -c."
+    }
+  }
+]
