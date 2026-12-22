@@ -167,4 +167,35 @@ public class UtilityTests(ExeFixture fixture)
         RunResult paths = await Runner.RunAsync(wslbin, ["--complete", "2", "ls", "-l", @"C:\Window"]);
         Assert.Contains(@"C:\Windows\", paths.Out.Split((char)10));
     }
+
+    // wslbin and a folder with a Makefile in "sub dir" (and one beside it), for the completion of make
+    string PlaceForMake()
+    {
+        Wsl.Require();
+        Assert.SkipUnless(Wsl.Run("[ -r /usr/share/bash-completion/bash_completion ] && [ -r /usr/share/bash-completion/completions/make ] && command -v make >/dev/null && echo yes").Trim() == "yes",
+            "make and its bash-completion are not installed in WSL");
+        string folder = Runner.NewDir(fixture);
+        Directory.CreateDirectory(Path.Combine(folder, "sub dir"));
+        File.WriteAllText(Path.Combine(folder, "Makefile"), "alpha:\n\ttrue\n");
+        File.WriteAllText(Path.Combine(folder, "sub dir", "Makefile"), "alpha:\n\ttrue\n");
+        return Runner.Place(fixture, "wslbin", dir: folder);
+    }
+
+    // the completion of make evaluates the folder after -C
+    [Fact]
+    public async Task Tab_runs_nothing_that_was_typed()
+    {
+        string wslbin = PlaceForMake();
+        RunResult r = await Runner.RunAsync(wslbin, ["--complete", "3", "make", "-C", "`touch X`", "a"]);
+        Assert.Equal(0, r.ExitCode);
+        Assert.False(File.Exists(Path.Combine(Path.GetDirectoryName(wslbin)!, "X")), "the text that was typed was run");
+    }
+
+    [Fact]
+    public async Task Tab_completes_after_a_folder_with_a_space()
+    {
+        string wslbin = PlaceForMake();
+        RunResult r = await Runner.RunAsync(wslbin, ["--complete", "3", "make", "-C", "sub dir", "al"]);
+        Assert.Contains("alpha", r.Out.Split((char)10));
+    }
 }

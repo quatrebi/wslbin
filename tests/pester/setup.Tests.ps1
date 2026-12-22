@@ -42,6 +42,15 @@ BeforeDiscovery {
         $AdminProcess = ([Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
     } catch { }
     if ($AdminProcess) { Write-Host 'setup.Tests: this process has administrator rights: the tests that run uninstall.ps1 in a child process are skipped (it would write under the real Program Files, and with UAC on it refuses a per-user installation)' }
+    # With administrator rights and UAC on, the installer and the loader refuse an installation for the current
+    # user, so the tests that install one in a child process and expect anything but that refusal skip
+    # themselves then. (GitHub's hosted Windows runners are documented as administrators with UAC off: these
+    # tests run there.)
+    $ElevatedUac = $false
+    if ($AdminProcess) {
+        $policy = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System')
+        $ElevatedUac = (-not $policy) -or ([int]$policy.GetValue('EnableLUA', 1) -ne 0)
+    }
     $NoWsl = $true
     try {
         $null = & wsl.exe -l -q 2>$null
@@ -443,6 +452,28 @@ Describe 'setup: the folder of an installation for all users' {
         { Initialize-MachineFolder $mine } | Should -Throw '*can be changed by others than administrators*Nothing was installed*'
     }
 
+    It 'Initialize-MachineFolder refuses a path that goes through a junction, and makes nothing behind it' {
+        $base = Join-Path $global:WslbinTest.Work ('link-' + [guid]::NewGuid().ToString('N'))
+        $real = Join-Path $base 'real'
+        New-Item -ItemType Directory -Path $real | Out-Null
+        $junction = (New-Item -ItemType Junction -Path (Join-Path $base 'junction') -Target $real).FullName
+        try {
+            { Initialize-MachineFolder (Join-Path $junction 'wslbin') } | Should -Throw '*is a link*Nothing was installed*'
+            Test-Path (Join-Path $real 'wslbin') | Should -BeFalse
+        }
+        finally { [IO.Directory]::Delete($junction) }
+    }
+
+    It 'Initialize-MachineFolder refuses a folder that holds a junction' {
+        # (as if only administrators could change it, which the account that runs the test cannot make so)
+        function Get-MachineFolderWriters { }
+        $base = Join-Path $global:WslbinTest.Work ('link-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path (Join-Path $base 'dir'), (Join-Path $base 'other') | Out-Null
+        $junction = (New-Item -ItemType Junction -Path (Join-Path $base 'dir\setup') -Target (Join-Path $base 'other')).FullName
+        try { { Initialize-MachineFolder (Join-Path $base 'dir') } | Should -Throw '*is a link*' }
+        finally { [IO.Directory]::Delete($junction) }
+    }
+
 }
 
 Describe 'setup: the environment and the copy with administrator rights' {
@@ -535,7 +566,7 @@ Describe 'setup: laying files out, all or nothing' {
 }
 
 Describe 'setup\install.ps1 in <Shell>' -ForEach $Shells {
-    It 'installs the package, keeps wslbin.ini, writes the Apps entry and hooks the shells in' {
+    It 'installs the package, keeps wslbin.ini, writes the Apps entry and hooks the shells in' -Skip:$ElevatedUac {
         $p = New-Package -Version '0.1.7'
         $f = New-InstallFolders
         New-Item -ItemType Directory -Path $f.Install, $f.Clink, (Join-Path $f.Docs 'PowerShell') | Out-Null
@@ -568,7 +599,7 @@ Describe 'setup\install.ps1 in <Shell>' -ForEach $Shells {
         $apps.HelpLink | Should -Match '^https://github\.com/quatrebi/wslbin/issues'
     }
 
-    It 'updates: replaces the files and the wrappers, keeps wslbin.ini, does not duplicate the profile block, leaves no .old or .new' {
+    It 'updates: replaces the files and the wrappers, keeps wslbin.ini, does not duplicate the profile block, leaves no .old or .new' -Skip:$ElevatedUac {
         $f = New-InstallFolders
         $first = New-Package -Version '0.1.7'
         $null = Install-Test $Exe $first $f @('-Completion', 'pwsh')
@@ -589,7 +620,7 @@ Describe 'setup\install.ps1 in <Shell>' -ForEach $Shells {
         @([regex]::Matches((Get-Content -Raw (Join-Path $f.Docs 'PowerShell\profile.ps1')), '>>> wslbin')).Count | Should -Be 1
     }
 
-    It 'says "installed already" for the same version and changes nothing; -Force installs it again' {
+    It 'says "installed already" for the same version and changes nothing; -Force installs it again' -Skip:$ElevatedUac {
         $f = New-InstallFolders
         $null = Install-Test $Exe (New-Package -Version '0.1.7') $f
         $same = New-Package -Version '0.1.7' -ExePath (New-ExeVariant)
@@ -605,7 +636,7 @@ Describe 'setup\install.ps1 in <Shell>' -ForEach $Shells {
         (Get-FileHash (Join-Path $f.Install 'wslbin.exe')).Hash | Should -Be (Get-FileHash (Join-Path $same.Dir 'wslbin.exe')).Hash
     }
 
-    It 'refuses an older version, and goes back with -Force' {
+    It 'refuses an older version, and goes back with -Force' -Skip:$ElevatedUac {
         $f = New-InstallFolders
         $null = Install-Test $Exe (New-Package -Version '0.1.10') $f
         $older = New-Package -Version '0.1.9' -ExePath (New-ExeVariant)
@@ -619,7 +650,7 @@ Describe 'setup\install.ps1 in <Shell>' -ForEach $Shells {
         (Get-AppsEntry $f).DisplayVersion | Should -BeExactly '0.1.9'
     }
 
-    It 'refuses to install over an installation in another folder of the same scope, -Force or not (one entry in Apps a scope)' {
+    It 'refuses to install over an installation in another folder of the same scope, -Force or not (one entry in Apps a scope)' -Skip:$ElevatedUac {
         $f = New-InstallFolders
         $null = Install-Test $Exe (New-Package -Version '0.1.7') $f
         $elsewhere = Join-Path $f.Base 'elsewhere'
@@ -634,7 +665,7 @@ Describe 'setup\install.ps1 in <Shell>' -ForEach $Shells {
         (Get-AppsEntry $f).InstallLocation | Should -BeExactly $f.Install
     }
 
-    It 'installs nothing from a package whose file was changed' {
+    It 'installs nothing from a package whose file was changed' -Skip:$ElevatedUac {
         $p = New-Package
         [IO.File]::AppendAllText((Join-Path $p.Dir 'LICENSE'), 'tampered')
         $f = New-InstallFolders
@@ -692,7 +723,7 @@ Describe 'setup\install.ps1, its functions in this process' {
         }
     }
 
-    It 'writes the Apps entry last: when PATH fails, the entry still names the version that was there, and the files are the old ones' {
+    It 'writes the Apps entry last: when PATH fails, the entry still names the version that was there, and the files are the old ones' -Skip:$ElevatedUac {
         $f = New-InstallFolders
         $first = New-Package -Version '0.1.7'
         (Install-Test 'pwsh' $first $f).ExitCode | Should -Be 0
@@ -720,6 +751,140 @@ Describe 'setup\install.ps1, its functions in this process' {
         { Install-Program (Read-Manifest $p.Dir) 6>$null } | Should -Throw '*the registry said no*'
         Read-TestPathKey $pathKey | Should -BeExactly 'C:\Windows'
         Test-Path (Join-Path $f.Install 'wslbin.exe') | Should -BeFalse
+    }
+
+    It 'refuses an installation for the user with administrator rights and UAC on, before any change' {
+        $f = New-InstallFolders
+        $p = New-Package -Version '0.1.7'
+        function Test-Administrator { $true }
+        function Test-UacEnabled { $true }
+        $script:installed = $false
+        function Install-Program { $script:installed = $true; $true }
+        $UninstallKey = $f.Key; $NoPath = $true; $Force = $false; $InstallDir = $f.Install
+        $Scope = 'CurrentUser'; $Elevated = $false; $Link = @(); $Completion = @()
+        $script:Package = $p.Dir
+        $result = @(Install-Wslbin 6>$null 3>$null)
+        $result[-1] | Should -Be 2
+        $script:installed | Should -BeFalse
+        Test-Path $f.Install | Should -BeFalse
+        Get-AppsEntry $f | Should -BeNullOrEmpty
+    }
+
+    It 'installs for the user with administrator rights <Admin> and UAC <Uac>' -ForEach @(
+        @{ Admin = $true; Uac = $false }
+        @{ Admin = $false; Uac = $true }
+    ) {
+        $f = New-InstallFolders
+        $p = New-Package -Version '0.1.7'
+        $script:FakeAdmin = $Admin; $script:FakeUac = $Uac
+        function Test-Administrator { $script:FakeAdmin }
+        function Test-UacEnabled { $script:FakeUac }
+        $UninstallKey = $f.Key; $NoPath = $true; $Force = $false; $InstallDir = $f.Install
+        $Scope = 'CurrentUser'; $Elevated = $false; $Link = @(); $Completion = @()
+        $script:Package = $p.Dir; $script:Problems = 0
+        $result = @(Install-Wslbin 6>$null 3>$null)
+        $result[-1] | Should -Be 0
+        Test-Path (Join-Path $f.Install 'wslbin.exe') | Should -BeTrue
+    }
+
+    It 'does not refuse an installation for all users with administrator rights' {
+        $f = New-InstallFolders
+        $p = New-Package -Version '0.1.7'
+        function Test-Administrator { $true }
+        function Test-UacEnabled { $true }
+        $script:handedOver = $false
+        function Invoke-Elevated { $script:handedOver = $true; 0 }
+        function Install-UserParts { }
+        $script:BoundParameters = @{}
+        $UninstallKey = $f.Key; $NoPath = $true; $Force = $false; $InstallDir = $f.Install
+        $Scope = 'AllUsers'; $Elevated = $false; $Link = @(); $Completion = @()
+        $script:Package = $p.Dir; $script:Problems = 0
+        $saved = $env:WSLBIN_NO_ELEVATION
+        try {
+            $env:WSLBIN_NO_ELEVATION = '1'
+            $result = @(Install-Wslbin 6>$null 3>$null)
+        }
+        finally { $env:WSLBIN_NO_ELEVATION = $saved }
+        $result[-1] | Should -Be 0
+        $script:handedOver | Should -BeTrue
+    }
+
+    It 'deletes and writes nothing through a junction in the install folder: <Link>' -ForEach @(
+        # the old manifest names a file behind it, which an update would delete
+        @{ Link = 'sub'; Old = 'sub/victim.txt' }
+        # the new package has files behind it, which an update would write
+        @{ Link = 'setup'; Old = 'LICENSE' }
+    ) {
+        $f = New-InstallFolders
+        $p = New-Package -Version '0.1.7'
+        $target = Join-Path $f.Base 'target'
+        New-Item -ItemType Directory -Path $f.Install, $target | Out-Null
+        [IO.File]::WriteAllText((Join-Path $target 'victim.txt'), 'mine')
+        [IO.File]::WriteAllText((Join-Path $f.Install 'wslbin.exe'), 'old exe')
+        $files = @('wslbin.exe', $Old | ForEach-Object { [ordered]@{ path = $_; sha256 = '0' * 64 } })
+        [IO.File]::WriteAllText((Join-Path $f.Install 'manifest.json'), (ConvertTo-Json -InputObject ([ordered]@{ schema = 1; version = '0.1.6'; files = $files }) -Depth 5))
+        $UninstallKey = $f.Key; $NoPath = $true; $Force = $false; $InstallDir = $f.Install
+        $script:Package = $p.Dir
+        $script:Dir = $InstallDir; $script:EffectiveScope = 'CurrentUser'
+        $junction = (New-Item -ItemType Junction -Path (Join-Path $f.Install $Link) -Target $target).FullName
+        try {
+            { Install-Program (Read-Manifest $p.Dir) 6>$null } | Should -Throw '*is a link*Nothing was installed*'
+            (Get-ChildItem $target -Force -Name) | Should -Be @('victim.txt')
+            [IO.File]::ReadAllText((Join-Path $f.Install 'wslbin.exe')) | Should -BeExactly 'old exe'
+        }
+        finally { [IO.Directory]::Delete($junction) }
+    }
+
+    It 'takes a program from PATH with administrator rights only when nobody else can change its folder' {
+        $folder = Join-Path $global:WslbinTest.Work ('path-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $folder | Out-Null
+        [IO.File]::WriteAllText((Join-Path $folder 'clink.cmd'), "@exit /b 0`r`n")
+        $script:FakeAdmin = $true
+        function Test-Administrator { $script:FakeAdmin }
+        function Test-UacEnabled { $true }
+        $saved = $env:PATH
+        try {
+            $env:PATH = "$folder;$env:SystemRoot\System32"
+            Find-PathProgram 'clink' | Should -BeNullOrEmpty
+            $script:FakeAdmin = $false
+            Find-PathProgram 'clink' | Should -Be (Join-Path $folder 'clink.cmd')
+        }
+        finally { $env:PATH = $saved }
+    }
+
+    It 'does not run a clink from a folder of the user with administrator rights' {
+        $folder = Join-Path $global:WslbinTest.Work ('path-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $folder | Out-Null
+        $marker = Join-Path $folder 'ran'
+        [IO.File]::WriteAllText((Join-Path $folder 'clink.cmd'), "@echo off`r`necho ran> `"$marker`"`r`n")
+        function Test-Administrator { $true }
+        function Test-UacEnabled { $true }
+        $ClinkDir = ''
+        $saved = $env:PATH
+        try {
+            $env:PATH = "$folder;$env:SystemRoot\System32"
+            @(Get-ClinkScriptFolders) | Should -Be @(Join-Path $env:LOCALAPPDATA 'clink')
+        }
+        finally { $env:PATH = $saved }
+        Test-Path $marker | Should -BeFalse
+    }
+
+    It 'names the Clink folder to wslbin with administrator rights, so that wslbin does not look for clink in PATH' {
+        $f = New-InstallFolders
+        function Test-Administrator { $true }
+        function Test-UacEnabled { $true }
+        $script:steps = @()
+        function Invoke-WslbinStep([string]$Exe, [string[]]$Arguments) { $script:steps += , $Arguments }
+        $script:Dir = $f.Install
+        $Link = @(); $Completion = @('clink'); $ClinkDir = ''
+        $saved = $env:PATH
+        try {
+            $env:PATH = "$env:SystemRoot\System32"
+            Install-UserParts 6>$null
+        }
+        finally { $env:PATH = $saved }
+        $script:steps.Count | Should -Be 1
+        ($script:steps[0] -join '|') | Should -BeExactly (@('--init', 'clink', '--dir', (Join-Path $env:LOCALAPPDATA 'clink')) -join '|')
     }
 
 }
@@ -853,7 +1018,7 @@ Describe 'the loader (site/install.ps1) in <Shell>' -ForEach $Shells {
         }
     }
 
-    It 'installs the latest release, checking its SHA256, and leaves nothing in TEMP' {
+    It 'installs the latest release, checking its SHA256, and leaves nothing in TEMP' -Skip:$ElevatedUac {
         $old = New-Package -Version '0.1.7'
         $new = New-Package -Version '0.1.10' -ExePath (New-ExeVariant)
         $releases = New-LocalReleases @($new, $old) '0.1.10'
@@ -866,7 +1031,7 @@ Describe 'the loader (site/install.ps1) in <Shell>' -ForEach $Shells {
         @(Get-ChildItem $script:LastTemp -Force | ForEach-Object { $_.Name } | Where-Object { $_ -like '*wslbin*' }) | Should -BeNullOrEmpty
     }
 
-    It 'stops when the hash in releases.json is not the hash of the download, and installs nothing' {
+    It 'stops when the hash in releases.json is not the hash of the download, and installs nothing' -Skip:$ElevatedUac {
         $p = New-Package -Version '0.1.7'
         $releases = New-LocalReleases @($p) '0.1.7' -Sha256 ('0' * 64)
         $f = New-InstallFolders
@@ -877,7 +1042,7 @@ Describe 'the loader (site/install.ps1) in <Shell>' -ForEach $Shells {
         @(Get-ChildItem $script:LastTemp -Force | ForEach-Object { $_.Name } | Where-Object { $_ -like '*wslbin*' }) | Should -BeNullOrEmpty
     }
 
-    It 'refuses a zip with an entry that would be written outside of its folder' {
+    It 'refuses a zip with an entry that would be written outside of its folder' -Skip:$ElevatedUac {
         $base = Join-Path $global:WslbinTest.Work ('evil-' + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $base | Out-Null
         $zipPath = Join-Path $base 'wslbin-0.1.7-win-x64.zip'
@@ -919,6 +1084,92 @@ Describe 'the loader (site/install.ps1) in <Shell>' -ForEach $Shells {
     }
 
     # (the last one has the Kelvin sign, which a match that ignores case takes for k)
+}
+
+Describe 'the loader (site/install.ps1) with administrator rights in <Shell>' -ForEach $Shells {
+    BeforeAll {
+        # A copy of the loader that believes it has administrator rights, with a folder of the test in the
+        # place of Program Files.
+        function New-ElevatedLoader([string]$ProgramFiles) {
+            $text = [IO.File]::ReadAllText($script:Loader)
+            foreach ($name in 'Test-Administrator', 'Test-UacEnabled') {
+                $pattern = "(?ms)^    function $name \{\r?\n.*?^    \}\r?$"
+                [regex]::Matches($text, $pattern).Count | Should -Be 1 -Because $name
+                $text = [regex]::Replace($text, $pattern, "    function $name { `$true }")
+            }
+            $call = "[Environment]::GetFolderPath('ProgramFiles')"
+            [regex]::Matches($text, [regex]::Escape($call)).Count | Should -Be 2
+            $text = $text.Replace($call, (ConvertTo-PowerShellLiteral $ProgramFiles))
+            $path = Join-Path $global:WslbinTest.Work ('loader-' + [guid]::NewGuid().ToString('N') + '.ps1')
+            [IO.File]::WriteAllText($path, $text, [Text.UTF8Encoding]::new($false))
+            $path
+        }
+
+        # A release whose setup\install.ps1 only records the folder it was run from.
+        function New-RecordingRelease {
+            $base = Join-Path $global:WslbinTest.Work ('record-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Path (Join-Path $base 'content\setup'), (Join-Path $base 'program files') | Out-Null
+            [IO.File]::WriteAllText((Join-Path $base 'content\setup\install.ps1'), "[IO.File]::WriteAllText(`$env:WSLBIN_TEST_RECORD, `$PSScriptRoot)`nexit 0`n")
+            $zip = Join-Path $base 'wslbin-0.1.7-win-x64.zip'
+            Compress-Archive -Path (Join-Path $base 'content\*') -DestinationPath $zip
+            $item = [ordered]@{ version = '0.1.7'; asset = 'wslbin-0.1.7-win-x64.zip'; url = $zip; sha256 = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant() }
+            $releases = Join-Path $base 'releases.json'
+            [IO.File]::WriteAllText($releases, (ConvertTo-Json -InputObject ([ordered]@{ schema = 1; latest = '0.1.7'; releases = @($item) }) -Depth 5), [Text.UTF8Encoding]::new($false))
+            [pscustomobject]@{ Base = $base; Releases = $releases; Record = Join-Path $base 'record.txt'; ProgramFiles = Join-Path $base 'program files' }
+        }
+
+        function Invoke-RecordingLoader($Exe, [string]$Loader, $Release, [string[]]$More, [hashtable]$Env = @{}) {
+            $arguments = @('-LocalReleases', $Release.Releases, '-Quiet', '-UninstallKey', ('Software\wslbin-tests\loader-' + [guid]::NewGuid().ToString('N'))) + $More
+            Invoke-Script -Exe $Exe -Script $Loader -Arguments $arguments -Env ($Env + @{ WSLBIN_TEST_RECORD = $Release.Record })
+        }
+        function Get-TempLeftovers { @(Get-ChildItem $script:LastTemp -Force | ForEach-Object { $_.Name } | Where-Object { $_ -like '*wslbin*' }) }
+    }
+
+    It 'checks and runs the package outside TEMP' {
+        $release = New-RecordingRelease
+        $r = Invoke-RecordingLoader $Exe (New-ElevatedLoader $release.ProgramFiles) $release @('-Scope', 'AllUsers')
+        $r.ExitCode | Should -Be 0 -Because ($r.Err + $r.Out)
+        [IO.File]::ReadAllText($release.Record) | Should -BeLike (Join-Path $release.ProgramFiles 'wslbin-load-*\package\setup')
+        @(Get-ChildItem $release.ProgramFiles -Force) | Should -BeNullOrEmpty
+        Get-TempLeftovers | Should -BeNullOrEmpty
+    }
+
+    It 'refuses an installation for the user before it downloads: <Case>' -ForEach @(
+        @{ Case = '-Scope CurrentUser'; More = @('-Scope', 'CurrentUser') }
+        @{ Case = 'no -Scope and nothing installed for all users'; More = @() }
+    ) {
+        $release = New-RecordingRelease
+        $r = Invoke-RecordingLoader $Exe (New-ElevatedLoader $release.ProgramFiles) $release $More
+        $r.ExitCode | Should -Be 2
+        (($r.Err + $r.Out) -replace '\s+', ' ') | Should -Match 'administrator rights.*nothing was downloaded'
+        ($r.Err + $r.Out) | Should -Not -Match 'SHA256 matches'
+        Test-Path $release.Record | Should -BeFalse
+        @(Get-ChildItem $release.ProgramFiles -Force) | Should -BeNullOrEmpty
+    }
+
+    It 'runs the gh of -VerifyAttestation only from below Program Files: <Case>' -ForEach @(
+        @{ Case = 'a folder of the user'; Below = $false; ExitCode = 2 }
+        @{ Case = 'below Program Files'; Below = $true; ExitCode = 0 }
+    ) {
+        $release = New-RecordingRelease
+        $folder = $(if ($Below) { Join-Path $release.ProgramFiles 'GitHub CLI' } else { Join-Path $release.Base 'mine' })
+        New-Item -ItemType Directory -Path $folder | Out-Null
+        $marker = Join-Path $release.Base 'gh-ran'
+        [IO.File]::WriteAllText((Join-Path $folder 'gh.cmd'), "@echo off`r`necho ran> `"$marker`"`r`nexit /b 0`r`n")
+        $r = Invoke-RecordingLoader $Exe (New-ElevatedLoader $release.ProgramFiles) $release @('-Scope', 'AllUsers', '-VerifyAttestation') @{ PATH = "$folder;$env:SystemRoot\System32" }
+        $r.ExitCode | Should -Be $ExitCode -Because ($r.Err + $r.Out)
+        Test-Path $marker | Should -Be $Below
+        Test-Path $release.Record | Should -Be $Below
+    }
+
+    # a guard for the normal console, with the loader as it is
+    It 'unpacks in TEMP without administrator rights' -Skip:$ElevatedUac {
+        $release = New-RecordingRelease
+        $r = Invoke-RecordingLoader $Exe $script:Loader $release @('-Scope', 'CurrentUser')
+        $r.ExitCode | Should -Be 0 -Because ($r.Err + $r.Out)
+        [IO.File]::ReadAllText($release.Record) | Should -BeLike '*\temp-*\wslbin-load-*\package\setup'
+        Get-TempLeftovers | Should -BeNullOrEmpty
+    }
 }
 
 Describe 'the loader and the scripts in the package' {

@@ -35,6 +35,9 @@ What is completed
   - wslbin's own options, and after them: wrappers (--unlink), help topics (--help), shells (--init),
     the options of --install-ai-context, names of Linux commands (wslbin <Tab>, --link <Tab>).
 
+What you have typed is only text for the completion: nothing in it is run. When the word under the
+cursor holds a quote, a $ or a backtick, only file names are offered.
+
 Speed: one request is one call of wsl.exe, about a quarter of a second (man: about half a second).
 A WSL that has not answered within 10 seconds is given up on, and Tab offers nothing. In a folder
 that has no Linux path (a network path) nothing is offered either.

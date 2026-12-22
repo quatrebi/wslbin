@@ -55,8 +55,8 @@ irm https://quatrebi.github.io/wslbin/install.ps1 | iex
 
 - It downloads the latest release, checks it and runs the installer that is in it.
 - By default wslbin goes to `%LOCALAPPDATA%\Programs\wslbin` and the PATH of the user, with no administrator
-  rights. In a console it asks for what you did not give: for whom to install, and whether to hook in Tab
-  completion.
+  rights (run it in a normal PowerShell: with administrator rights it installs only for all users). In a
+  console it asks for what you did not give: for whom to install, and whether to hook in Tab completion.
 - Parameters (all users, wrappers, completion, a silent run) go to a script block:
 
 ```powershell

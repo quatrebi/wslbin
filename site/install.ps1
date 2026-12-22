@@ -10,7 +10,8 @@
 #   & ([scriptblock]::Create((irm https://quatrebi.github.io/wslbin/install.ps1))) -Version 0.1.7 -Scope AllUsers
 #
 # What it does: reads releases.json from the site (the versions, the address and the SHA256 of each zip),
-# downloads the zip from GitHub Releases into a temporary folder, checks its SHA256 against releases.json
+# downloads the zip from GitHub Releases into a temporary folder (with administrator rights: one under Program
+# Files), checks its SHA256 against releases.json
 # (the hash that the release published with the zip, which the site checked against GitHub's digest of the
 # file: that catches a damaged or replaced download), with -VerifyAttestation also that the release workflow
 # of the repository built it from main (needs the gh program; only this proves where it comes from), unpacks it (an entry that would leave the folder is refused), runs setup\install.ps1 from
@@ -173,6 +174,32 @@
         }
     }
 
+    # The same two as in setup\common.ps1 (the loader is one file).
+    function Test-Administrator {
+        $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+        (New-Object Security.Principal.WindowsPrincipal $identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    }
+
+    # EnableLUA; a missing value counts as on
+    function Test-UacEnabled {
+        try {
+            $key = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System')
+            if (-not $key) { return $true }
+            try { return ([int]$key.GetValue('EnableLUA', 1)) -ne 0 }
+            finally { $key.Close() }
+        }
+        catch { return $true }
+    }
+
+    # Where the zip is checked and unpacked: TEMP; with administrator rights (and UAC on) a folder under
+    # Program Files, because every program of the user can write to TEMP, also between the check and the run.
+    function Get-LoadRoot {
+        if (-not $elevated) { return [IO.Path]::GetTempPath() }
+        $root = [Environment]::GetFolderPath('ProgramFiles')
+        if (-not $root) { throw 'There is no Program Files folder to check the download in.' }
+        $root
+    }
+
     # One argument of the command line of setup\install.ps1 (CommandLineToArgvW): in quotes, with the
     # backslashes in front of a quote (or of the closing quote) doubled.
     function ConvertTo-CommandLineArgument([string]$Value) {
@@ -201,10 +228,11 @@
         $process.ExitCode
     }
 
-    $temp = Join-Path ([IO.Path]::GetTempPath()) ('wslbin-load-' + [guid]::NewGuid().ToString('N'))
+    $temp = $null
     $protocols = [Net.ServicePointManager]::SecurityProtocol
     $exitCode = 2
     try {
+        $elevated = (Test-Administrator) -and (Test-UacEnabled)
         [Net.ServicePointManager]::SecurityProtocol = $protocols -bor [Net.SecurityProtocolType]::Tls12
         Add-Type -AssemblyName System.Net.Http
 
@@ -233,7 +261,9 @@
             if (-not $Scope) {
                 # an update goes into the scope that is installed: the other one would be a second copy,
                 # so that is what Enter chooses (the installer does the same when nobody is asked)
+                # (with administrator rights only an installation for all users can be made)
                 $default = 0
+                if ($elevated) { $default = 1 }
                 foreach ($installed in @(Get-Installed)) {
                     $whom = $(if ($installed.Scope -eq 'AllUsers') { 'all users' } else { 'the current user' })
                     Write-Say "wslbin $($installed.Version) is installed for $whom in $($installed.Location): choose that to update it (of two installations, the one for all users is the one that runs)"
@@ -252,6 +282,12 @@
             }
         }
 
+        # said early, before anything is downloaded; setup\install.ps1 is what decides
+        if ($elevated -and ($Scope -eq 'CurrentUser' -or (-not $Scope -and @(Get-Installed | Where-Object { $_.Scope -eq 'AllUsers' }).Count -eq 0))) {
+            throw 'This PowerShell has administrator rights, and an installation for the current user must be made without them: nothing was downloaded. Run this in a PowerShell without administrator rights, or add -Scope AllUsers.'
+        }
+
+        $temp = Join-Path (Get-LoadRoot) ('wslbin-load-' + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $temp | Out-Null
         $zipPath = Join-Path $temp $release.asset
         Get-Zip ([string]$release.url) $zipPath $release.asset
@@ -263,6 +299,10 @@
         if ($VerifyAttestation) {
             $gh = Get-Command gh -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
             if (-not $gh) { throw '-VerifyAttestation needs the gh program (https://cli.github.com), and it is not installed.' }
+            # gh is found through PATH, which holds folders of the user too
+            if ($elevated -and -not $gh.Source.StartsWith([Environment]::GetFolderPath('ProgramFiles').TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
+                throw "This PowerShell has administrator rights, and $($gh.Source) is in a folder that others than administrators may change: it is not run. Run this in a PowerShell without administrator rights, or install gh for all users. Nothing was installed."
+            }
             # made by the release workflow of that repository, from its main branch: not by any workflow
             # that can write to the repository
             & $gh.Source attestation verify $zipPath --repo $Repository --signer-workflow "$Repository/.github/workflows/release.yml" --source-ref 'refs/heads/main'
@@ -294,7 +334,7 @@
         $exitCode = 2
     }
     finally {
-        Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
+        if ($temp) { Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue }
         [Net.ServicePointManager]::SecurityProtocol = $protocols
     }
     $global:LASTEXITCODE = $exitCode
